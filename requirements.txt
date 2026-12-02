@@ -1,9 +1,3 @@
-flask
-requests
-python-dotenv
-openai
-edge-tts
-gunicorn
 Flask
 requests
 gtts
