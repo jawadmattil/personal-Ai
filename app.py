@@ -22,6 +22,7 @@ def get_ai_reply(text):
         )
         return r.choices[0].message.content
     except Exception as e:
+        print("OPENAI ERROR:", e, flush=True)
         return f"AI error: {e}"
 
 @app.route("/", methods=["GET"])
@@ -36,18 +37,24 @@ def webhook():
         return "Invalid token", 403
     try:
         data = request.get_json()
+        print("INCOMING:", json.dumps(data)[:500], flush=True)
         entry = data["entry"][0]["changes"][0]["value"]
         if "messages" in entry:
             msg = entry["messages"][0]
             from_num = msg["from"]
             text = msg["text"]["body"]
+            print(f"FROM {from_num} TEXT {text}", flush=True)
             reply = get_ai_reply(text)
+            print(f"REPLY: {reply[:100]}", flush=True)
             url = f"https://graph.facebook.com/v21.0/{PHONE_ID}/messages"
             headers = {"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"}
             payload = {"messaging_product": "whatsapp", "to": from_num, "type": "text", "text": {"body": reply}}
-            requests.post(url, headers=headers, json=payload)
+            resp = requests.post(url, headers=headers, json=payload)
+            print(f"WHATSAPP SEND STATUS: {resp.status_code} BODY: {resp.text[:500]}", flush=True)
+        else:
+            print("No messages in entry, got:", list(entry.keys()), flush=True)
     except Exception as e:
-        print("Webhook error:", e)
+        print("Webhook error:", e, flush=True)
     return "OK", 200
 
 if __name__ == "__main__":
