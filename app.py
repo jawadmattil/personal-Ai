@@ -18,9 +18,9 @@ def ask_llama(user_text):
             "X-Title": "Personal AI"
         }
         data = {
-            "model": "meta-llama/llama-3.3-70b-instruct:free",
+            "model": "deepseek/deepseek-chat-v3-0324:free",
             "messages": [
-                {"role": "system", "content": "You are a helpful personal AI assistant on 【entity-WhatsApp¦canonical_name=WhatsApp】. Reply short, friendly, in same language as user."},
+                {"role": "system", "content": "You are a helpful personal AI assistant on WhatsApp. Reply short, friendly, in same language as user."},
                 {"role": "user", "content": user_text}
             ],
             "temperature": 0.7,
@@ -30,7 +30,7 @@ def ask_llama(user_text):
         print(f"LLAMA STATUS: {r.status_code} {r.text[:500]}", flush=True)
         if r.status_code == 200:
             return r.json()["choices"][0]["message"]["content"]
-        return "Sorry, Llama is busy right now. Try again."
+        return "Sorry, AI is busy right now. Try again."
     except Exception as e:
         print(f"LLAMA ERROR: {e}", flush=True)
         return "Sorry, something went wrong."
@@ -38,9 +38,9 @@ def ask_llama(user_text):
 def send_whatsapp(to, text):
     url = f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages"
     headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}", "Content-Type": "application/json"}
-    data = {"messaging_product": "【entity-whatsapp¦canonical_name=WhatsApp】", "to": to, "type": "text", "text": {"body": text}}
+    data = {"messaging_product": "whatsapp", "to": to, "type": "text", "text": {"body": text}}
     r = requests.post(url, headers=headers, json=data)
-    print(f"【entity-WHATSAPP¦canonical_name=WhatsApp】 SEND STATUS: {r.status_code} {r.text[:500]}", flush=True)
+    print(f"WHATSAPP SEND STATUS: {r.status_code} {r.text[:500]}", flush=True)
     return r
 
 @app.route("/webhook", methods=["GET"])
@@ -68,7 +68,7 @@ def webhook():
 
 @app.route("/", methods=["GET"])
 def home():
-    return "Personal AI - Llama via OpenRouter is Live!"
+    return "Personal AI - DeepSeek via OpenRouter is Live!"
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
