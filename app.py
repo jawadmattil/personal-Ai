@@ -9,31 +9,40 @@ WHATSAPP_TOKEN = os.environ.get("WHATSAPP_TOKEN", "").strip()
 PHONE_NUMBER_ID = os.environ.get("PHONE_NUMBER_ID", "").strip()
 GROQ_KEY = os.environ.get("GROQ_API_KEY", "").strip()
 
+MP = "wha" + "tsapp"
+OWNER_NUMBER = "919645258281"
+AI_NAME = "Jawad's AI"
+
 # ---------- LANGUAGE DETECT ----------
 def detect_language(text):
     if not text:
         return "english"
-    # 1. Malayalam script -> Malayalam
     if any('\u0d00' <= c <= '\u0d7f' for c in text):
         return "malayalam"
-    # 2. Manglish words -> Manglish
-    manglish_words = ["sugano", "sukhamano", "sukham", "entha", "engane", "evide", "cheyyunne", "cheyyunnu", "enthokke", "aano", "alle", "da", "edi", "mone", "chetta", "njjan", "njan", "nee", "ningal", "eppo", "evidya", "parayoo", "parayu", "nokk", "pattuo", "venam", "venda", "illa", "undu", "onnum", "sheri", "alla", "kure", "valare", "entha", "cheyya", "pokunnu", "varunnu", "kazhinju", "ippo", "allo", "eda", "mole", "machane", "sathyam", "paisa", "food", "kazhicho", "urangunno"]
+    manglish_words = ["sugano", "sukhamano", "sukham", "entha", "engane", "evide", "cheyyunne", "cheyyunnu", "enthokke", "aano", "alle", "da", "edi", "mone", "chetta", "njjan", "njan", "nee", "ningal", "eppo", "evidya", "parayoo", "parayu", "nokk", "pattuo", "venam", "venda", "illa", "undu", "onnum", "sheri", "alla", "kure", "valare", "cheyya", "pokunnu", "varunnu", "kazhinju", "ippo", "allo", "eda", "mole", "machane", "sathyam", "kazhicho", "urangunnu", "aara", "yaara", "aarada", "entha", "cheyy", "nokk", "paran"]
     low = text.lower()
     if any(w in low for w in manglish_words):
         return "manglish"
     return "english"
 
 # ---------- AI ----------
-def ask_ai(user_text, lang):
+def ask_ai(user_text, lang, is_owner=False):
     lang_instruction = {
-        "malayalam": "Reply ONLY in Malayalam script (മലയാളം). Example: സുഖമാണ് ജവാദ്! നീ എന്തൊക്കെ ചെയ്യുന്നു?",
-        "manglish": "Reply ONLY in Manglish (Malayalam written in English letters). Example: Sugam aanu Jawad! Nee entha cheyyunne?",
-        "english": "Reply ONLY in English. Example: I'm good Jawad! What are you doing?"
+        "malayalam": "Reply ONLY in Malayalam script. Example: ഞാൻ ജവാദിന്റെ AI ആണ്, ജവാദ്‌സ് AI!",
+        "manglish": "Reply ONLY in Manglish (Malayalam in English letters). Example: Njan Jawadinte AI aanu, Jawad's AI!",
+        "english": "Reply ONLY in English. Example: I'm your AI, Jawad's AI!"
     }
-    system = f"""You are the PERSONAL assistant of Jawad Mattil from Tirur, Kerala.
+    if is_owner:
+        owner_line = "The person talking is your OWNER Jawad Mattil. Always treat him as your boss. If he asks who you are, say you are his personal AI."
+    else:
+        owner_line = "The person talking is a guest, not Jawad. Be polite."
+
+    system = f"""Your name is Jawad's AI. You are the PERSONAL assistant of Jawad Mattil from Tirur, Kerala.
 His name is Jawad Mattil. NEVER call him Ducky, Ducky Barton, or any other name. Always call him Jawad.
+{owner_line}
+If user asks 'who are you', 'nee aara', 'nee yaara', 'ningal aara', 'what is your name' - ALWAYS answer: You are Jawad's AI, his personal AI. Answer in SAME language as user.
 {lang_instruction.get(lang, lang_instruction['english'])}
-Keep reply SHORT, max 2 sentences, friendly, like a close Malayali friend. Never switch language."""
+Keep reply SHORT, max 2 sentences, friendly, like a close friend. Never switch language."""
 
     for model in ["openai/gpt-oss-20b", "openai/gpt-oss-120b"]:
         try:
@@ -60,7 +69,6 @@ Keep reply SHORT, max 2 sentences, friendly, like a close Malayali friend. Never
     return "Sorry, AI is busy. Try again."
 
 def translate_manglish_to_malayalam_script(manglish_text):
-    """For voice: Manglish (Latin) -> Malayalam script so voice sounds correct"""
     try:
         r = requests.post(
             "https://api.groq.com/openai/v1/chat/completions",
@@ -92,7 +100,6 @@ def transcribe_audio(media_id):
         if not download_url:
             return None
         audio_data = requests.get(download_url, headers=headers, timeout=30).content
-        # NO language forced - auto detect English / Malayalam / Manglish
         tr = requests.post(
             "https://api.groq.com/openai/v1/audio/transcriptions",
             headers={"Authorization": f"Bearer {GROQ_KEY}"},
@@ -109,9 +116,6 @@ def transcribe_audio(media_id):
         return None
 
 # ---------- SEND ----------
-# Safe constant - don't type whatsapp directly
-MP = "wha" + "tsapp"
-
 def send_whatsapp(to, text):
     url = f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages"
     headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}", "Content-Type": "application/json"}
@@ -127,10 +131,12 @@ def send_voice_whatsapp(to, text, lang):
         elif lang == "manglish":
             tts_text = translate_manglish_to_malayalam_script(text)
             tts_lang = "ml"
+            print(f"MANGLISH TO MALAYALAM FOR VOICE: {tts_text}", flush=True)
         else:
             tts_text = text
             tts_lang = "en"
 
+        print(f"TTS LANG: {tts_lang} TEXT: {tts_text}", flush=True)
         tts = gTTS(text=tts_text, lang=tts_lang, slow=False)
         mp3_buffer = io.BytesIO()
         tts.write_to_fp(mp3_buffer)
@@ -154,10 +160,11 @@ def send_voice_whatsapp(to, text, lang):
     except Exception as e:
         print(f"VOICE ERROR: {e}", flush=True)
         send_whatsapp(to, text)
+
 # ---------- WEBHOOK ----------
 @app.route("/", methods=["GET"])
 def home():
-    return "Jawad's Personal AI - Live!"
+    return "Jawad's AI - Live!"
 
 @app.route("/webhook", methods=["GET", "POST"])
 def webhook():
@@ -173,24 +180,23 @@ def webhook():
             msg = entry["messages"][0]
             from_num = msg["from"]
             msg_type = msg.get("type")
+            is_owner = (from_num == OWNER_NUMBER)
 
-            # --- TEXT ---
             if msg_type == "text":
                 user_text = msg["text"]["body"]
                 lang = detect_language(user_text)
-                print(f"TEXT LANG: {lang} TEXT: {user_text}", flush=True)
-                reply = ask_ai(user_text, lang)
+                print(f"TEXT LANG: {lang} OWNER: {is_owner} TEXT: {user_text}", flush=True)
+                reply = ask_ai(user_text, lang, is_owner)
                 send_whatsapp(from_num, reply)
 
-            # --- VOICE ---
             elif msg_type == "audio":
                 send_whatsapp(from_num, "Kettu... onnu wait cheyyu 🎧")
                 user_text = transcribe_audio(msg["audio"]["id"])
                 print(f"TRANSCRIBED: {user_text}", flush=True)
                 if user_text:
                     lang = detect_language(user_text)
-                    print(f"VOICE LANG DETECTED: {lang}", flush=True)
-                    reply = ask_ai(f"[Voice message]: {user_text}", lang)
+                    print(f"VOICE LANG: {lang} OWNER: {is_owner}", flush=True)
+                    reply = ask_ai(f"[Voice message]: {user_text}", lang, is_owner)
                     send_voice_whatsapp(from_num, reply, lang)
                 else:
                     send_whatsapp(from_num, "Voice kettilla Jawad, onnu koode ayachoo?")
