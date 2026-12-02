@@ -11,7 +11,7 @@ GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 
 def ask_gemini(user_text):
     try:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={GEMINI_KEY}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.0-flash:generateContent?key={GEMINI_KEY}"
         headers = {"Content-Type": "application/json"}
         data = {
             "contents": [{"parts": [{"text": f"You are a helpful personal AI assistant on 【entity-WhatsApp¦canonical_name=WhatsApp】. Reply short, friendly, in same language as user. User: {user_text}"}]}]
