@@ -1,12 +1,12 @@
 """
-Jawad's AI - FULL CODE
-Features: Text/Voice, Malayalam/Manglish/English, Wikipedia+Web,
-Reminders with IST Timezone + Call Reminder as Voice
-No hardcoded secrets - all from Environment Variables
+Jawad's AI - FULL FINAL CODE - Reminder On-Time Fix
+Features: Text/Voice, Malayalam/Manglish/English, 【entity-Wikipedia¦canonical_name=Wikipedia】+Web,
+Reminders IST + File Save + UptimeRobot Check + Call Reminder Voice
 """
 import os
 import re
 import io
+import json
 import time
 import threading
 import requests
@@ -30,12 +30,10 @@ GRAPH_URL = "https://graph.facebook.com/v21.0"
 GROQ_URL = "https://api.groq.com/openai/v1"
 MAX_TEXT_LEN = 1000
 
-# IST Timezone - Kerala Time
 IST = ZoneInfo("Asia/Kolkata")
 def now_ist():
     return datetime.now(IST)
 
-REMINDERS = []
 TEMP_REMINDERS = {}
 
 # ---------- HELPERS ----------
@@ -55,7 +53,7 @@ def detect_language(text):
         return "manglish"
     return "english"
 
-# ---------- KNOWLEDGE (Wikipedia + Web) ----------
+# ---------- KNOWLEDGE ----------
 def search_wikipedia(query):
     try:
         clean = re.sub(r"[^a-zA-Z0-9 ]", "", query.lower())
@@ -151,7 +149,38 @@ def translate_manglish(text):
         pass
     return text
 
-# ---------- REMINDER + CALL REMINDER - IST FIX ----------
+# ---------- REMINDER - IST + FILE SAVE + ON-TIME FIX ----------
+REMINDERS_FILE = "reminders.json"
+
+def load_reminders():
+    try:
+        if os.path.exists(REMINDERS_FILE):
+            with open(REMINDERS_FILE, "r") as f:
+                data = json.load(f)
+                out = []
+                for r in data:
+                    r["time"] = datetime.fromisoformat(r["time"])
+                    if r["time"].tzinfo is None:
+                        r["time"] = r["time"].replace(tzinfo=IST)
+                    out.append(r)
+                return out
+    except Exception as e:
+        print(f"LOAD REMINDER ERROR: {e}", flush=True)
+    return []
+
+def save_reminders():
+    try:
+        data = []
+        for r in REMINDERS:
+            data.append({"to": r["to"], "task": r["task"], "time": r["time"].isoformat(), "is_call": r.get("is_call", False)})
+        with open(REMINDERS_FILE, "w") as f:
+            json.dump(data, f)
+    except Exception as e:
+        print(f"SAVE REMINDER ERROR: {e}", flush=True)
+
+REMINDERS = load_reminders()
+print(f"LOADED REMINDERS: {len(REMINDERS)}", flush=True)
+
 def parse_reminder(text):
     low = text.lower()
     if not any(k in low for k in ["remind", "reminder", "event", "alarm", "orima", "call"]):
@@ -159,8 +188,6 @@ def parse_reminder(text):
             return None
         if not re.search(r"\d{1,2}\s*(am|pm)", low):
             return None
-
-    # Time: 6pm, 6:30pm, 18:00, 6 pm
     m = re.search(r"(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", low)
     if not m:
         return None
@@ -169,8 +196,6 @@ def parse_reminder(text):
         hour += 12
     if ampm == "am" and hour == 12:
         hour = 0
-
-    # Task: text after time OR after "to call"
     task = text
     parts = re.split(r"\d{1,2}(?::\d{2})?\s*(?:am|pm)?", text, flags=re.I)
     if len(parts) > 1 and parts[1].strip():
@@ -178,18 +203,14 @@ def parse_reminder(text):
     else:
         task = re.sub(r"(remind me|remind|reminder|event|alarm)", "", text, flags=re.I).strip()
     task = re.sub(r"^(to|at|on)\s+", "", task, flags=re.I) or "Reminder"
-    # If user said "call", make it clear it's a call reminder
     is_call = "call" in low or "vilikk" in low or "vilich" in low
     if is_call and "call" not in task.lower():
         task = f"📞 CALL: {task}"
-
-    # DATE - Fix for IST
     target = now_ist()
     if "tomorrow" in low or "nale" in low:
         target += timedelta(days=1)
     elif "today" in low or "innu" in low:
         pass
-    # Formats: Dec 10, 10 Dec, 10/12, 10-12
     dm = re.search(r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{1,2})", low)
     dm2 = re.search(r"(\d{1,2})\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)", low)
     dm3 = re.search(r"(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?", low)
@@ -203,31 +224,39 @@ def parse_reminder(text):
             target = target.replace(day=int(dm3.group(1)), month=int(dm3.group(2)))
     except ValueError:
         pass
-
     target = target.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    # If time already passed today in IST, push to tomorrow
     if target < now_ist():
         target += timedelta(days=1)
     print(f"REMINDER PARSED IST: {task} at {target}", flush=True)
     return {"task": task, "time": target, "is_call": is_call}
 
+def check_and_send_reminders():
+    now = now_ist()
+    changed = False
+    for item in REMINDERS[:]:
+        if now >= item["time"]:
+            print(f"FIRING REMINDER: {item} NOW: {now}", flush=True)
+            try:
+                if item.get("is_call"):
+                    call_text = f"Jawad, time aayi! {item['task']}. Ippo vilikku."
+                    lang = detect_language(item['task'])
+                    send_voice(item["to"], call_text, lang)
+                    time.sleep(2)
+                    send_text(item["to"], f"📞 CALL REMINDER Jawad!\n\n{item['task']}\n\nTime: {item['time'].strftime('%I:%M %p, %d %b %Y')} (IST)")
+                else:
+                    send_text(item["to"], f"⏰ REMINDER Jawad!\n\n{item['task']}\n\nTime: {item['time'].strftime('%I:%M %p, %d %b %Y')} (IST)")
+            except Exception as e:
+                print(f"REMINDER SEND FAIL: {e}", flush=True)
+            REMINDERS.remove(item)
+            changed = True
+    if changed:
+        save_reminders()
+    return changed
+
 def reminder_worker():
     while True:
         try:
-            now = now_ist()
-            for item in REMINDERS[:]:
-                if now >= item["time"]:
-                    # CALL REMINDER = Voice + Text + Call button
-                    if item.get("is_call"):
-                        call_text = f"Jawad, time aayi! {item['task']}. Ippo vilikku."
-                        lang = detect_language(item['task'])
-                        send_voice(item["to"], call_text, lang)
-                        time.sleep(2)
-                        send_text(item["to"], f"📞 CALL REMINDER Jawad!\n\n{item['task']}\n\nTime: {item['time'].strftime('%I:%M %p, %d %b %Y')} (IST)\nTap to call now 👇")
-                    else:
-                        send_text(item["to"], f"⏰ REMINDER Jawad!\n\n{item['task']}\n\nTime: {item['time'].strftime('%I:%M %p, %d %b %Y')} (IST)")
-                    REMINDERS.remove(item)
-                    print(f"REMINDER SENT IST: {item}", flush=True)
+            check_and_send_reminders()
         except Exception as e:
             print(f"REMINDER LOOP ERROR: {e}", flush=True)
         time.sleep(20)
@@ -315,10 +344,24 @@ def transcribe_audio(media_id):
         pass
     return None
 
-# ---------- WEBHOOK ----------
+# ---------- WEBHOOK + DEBUG ROUTES ----------
 @app.route("/", methods=["GET"])
 def home():
     return f"{AI_NAME} - Live!"
+
+@app.route("/check-reminders", methods=["GET"])
+def check_reminders_route():
+    fired = check_and_send_reminders()
+    return f"Checked at {now_ist().strftime('%I:%M:%S %d %b')} - Fired: {fired} - Pending: {len(REMINDERS)}", 200
+
+@app.route("/reminders", methods=["GET"])
+def list_reminders():
+    if not REMINDERS:
+        return "No reminders pending. If you set one and it's not here, it was lost on redeploy.", 200
+    out = "Pending Reminders (IST):<br><br>"
+    for r in REMINDERS:
+        out += f"📝 {r['task']} - 🕒 {r['time'].strftime('%I:%M %p, %d %b %Y')} - To: {r['to']} - Call: {r.get('is_call')}<br>"
+    return out, 200
 
 @app.route("/webhook", methods=["GET", "POST"])
 def webhook():
@@ -354,6 +397,8 @@ def webhook():
             if btn == "SET_REMINDER" and from_num in TEMP_REMINDERS:
                 saved = TEMP_REMINDERS.pop(from_num)
                 REMINDERS.append(saved)
+                save_reminders()
+                print(f"REMINDER SAVED TO FILE: {saved}", flush=True)
                 send_text(from_num, f"Done Jawad! ✅\nReminder set (IST):\n📝 {saved['task']}\n🕒 {saved['time'].strftime('%I:%M %p, %d %b %Y')}\nI will remind you as {'VOICE CALL' if saved.get('is_call') else 'MESSAGE'}")
             elif btn == "CANCEL_REMINDER":
                 TEMP_REMINDERS.pop(from_num, None)
