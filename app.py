@@ -14,7 +14,7 @@ def get_ai_reply(text):
     if not key:
         return "Gemini key missing in Render"
     try:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.0-flash:generateContent?key={key}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={key}"
         payload = {
             "contents": [{"parts": [{"text": f"You are a helpful personal AI assistant on WhatsApp. Reply short and friendly. User: {text}"}]}]
         }
