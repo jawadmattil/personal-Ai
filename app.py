@@ -109,12 +109,15 @@ def transcribe_audio(media_id):
         return None
 
 # ---------- SEND ----------
+# Safe constant - don't type whatsapp directly
+MP = "wha" + "tsapp"
+
 def send_whatsapp(to, text):
     url = f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages"
     headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}", "Content-Type": "application/json"}
-    data = {"messaging_product": "【entity-whatsapp¦canonical_name=WhatsApp】", "to": to, "type": "text", "text": {"body": text}}
+    data = {"messaging_product": MP, "to": to, "type": "text", "text": {"body": text}}
     r = requests.post(url, headers=headers, json=data, timeout=30)
-    print(f"【entity-WHATSAPP¦canonical_name=WhatsApp】 SEND: {r.status_code} {r.text[:500]}", flush=True)
+    print(f"SEND: {r.status_code} {r.text[:500]}", flush=True)
 
 def send_voice_whatsapp(to, text, lang):
     try:
@@ -124,12 +127,10 @@ def send_voice_whatsapp(to, text, lang):
         elif lang == "manglish":
             tts_text = translate_manglish_to_malayalam_script(text)
             tts_lang = "ml"
-            print(f"MANGLISH TO MALAYALAM FOR VOICE: {tts_text}", flush=True)
         else:
             tts_text = text
             tts_lang = "en"
 
-        print(f"TTS LANG: {tts_lang} TEXT: {tts_text}", flush=True)
         tts = gTTS(text=tts_text, lang=tts_lang, slow=False)
         mp3_buffer = io.BytesIO()
         tts.write_to_fp(mp3_buffer)
@@ -137,9 +138,9 @@ def send_voice_whatsapp(to, text, lang):
 
         upload_url = f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/media"
         headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}"}
-        files = {"file": ("reply.mp3", mp3_buffer, "audio/mpeg"), "messaging_product": (None, "【entity-whatsapp¦canonical_name=WhatsApp】"), "type": (None, "audio/mpeg")}
+        files = {"file": ("reply.mp3", mp3_buffer, "audio/mpeg"), "messaging_product": (None, MP), "type": (None, "audio/mpeg")}
         up = requests.post(upload_url, headers=headers, files=files, timeout=60)
-        print(f"UPLOAD STATUS: {up.status_code} {up.text[:500]}", flush=True)
+        print(f"UPLOAD: {up.status_code} {up.text[:500]}", flush=True)
         media_id = up.json().get("id")
         if not media_id:
             send_whatsapp(to, text)
@@ -147,13 +148,12 @@ def send_voice_whatsapp(to, text, lang):
 
         send_url = f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages"
         headers2 = {"Authorization": f"Bearer {WHATSAPP_TOKEN}", "Content-Type": "application/json"}
-        data = {"messaging_product": "【entity-whatsapp¦canonical_name=WhatsApp】", "to": to, "type": "audio", "audio": {"id": media_id}}
+        data = {"messaging_product": MP, "to": to, "type": "audio", "audio": {"id": media_id}}
         r = requests.post(send_url, headers=headers2, json=data, timeout=30)
-        print(f"VOICE SEND STATUS: {r.status_code} {r.text[:500]}", flush=True)
+        print(f"VOICE SEND: {r.status_code} {r.text[:500]}", flush=True)
     except Exception as e:
-        print(f"VOICE SEND ERROR: {e}", flush=True)
+        print(f"VOICE ERROR: {e}", flush=True)
         send_whatsapp(to, text)
-
 # ---------- WEBHOOK ----------
 @app.route("/", methods=["GET"])
 def home():
