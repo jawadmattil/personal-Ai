@@ -9,26 +9,33 @@ PHONE_NUMBER_ID = os.environ.get("PHONE_NUMBER_ID", "").strip()
 GROQ_KEY = os.environ.get("GROQ_API_KEY", "").strip()
 
 def ask_ai(user_text):
-    try:
-        url = "https://api.groq.com/openai/v1/chat/completions"
-        headers = {"Authorization": f"Bearer {GROQ_KEY}", "Content-Type": "application/json"}
-        data = {
-            "model": "llama-3.3-70b-versatile",
-            "messages": [
-                {"role": "system", "content": "You are a helpful personal AI assistant on WhatsApp. Reply short, friendly, in same language as user."},
-                {"role": "user", "content": user_text}
-            ],
-            "max_tokens": 500,
-            "temperature": 0.7
-        }
-        r = requests.post(url, headers=headers, json=data, timeout=30)
-        print(f"GROQ STATUS: {r.status_code} {r.text[:300]}", flush=True)
-        if r.status_code == 200:
-            return r.json()["choices"][0]["message"]["content"]
-        return "Sorry, AI is busy. Try again."
-    except Exception as e:
-        print(f"GROQ ERROR: {e}", flush=True)
-        return "Sorry, AI is busy. Try again."
+    models = [
+        "llama-3.1-8b-instant",
+        "openai/gpt-oss-20b",
+        "openai/gpt-oss-120b",
+        "llama-3.3-70b-versatile"
+    ]
+    for model in models:
+        try:
+            url = "https://api.groq.com/openai/v1/chat/completions"
+            headers = {"Authorization": f"Bearer {GROQ_KEY}", "Content-Type": "application/json"}
+            data = {
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": "You are a helpful personal AI assistant on WhatsApp. Reply short, friendly, in same language as user."},
+                    {"role": "user", "content": user_text}
+                ],
+                "max_tokens": 500,
+                "temperature": 0.7
+            }
+            r = requests.post(url, headers=headers, json=data, timeout=30)
+            print(f"GROQ TRY {model} STATUS: {r.status_code} {r.text[:400]}", flush=True)
+            if r.status_code == 200:
+                return r.json()["choices"][0]["message"]["content"]
+        except Exception as e:
+            print(f"GROQ {model} ERROR: {e}", flush=True)
+            continue
+    return "Sorry, AI is busy. Try again."
 
 def send_whatsapp(to, text):
     url = f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages"
