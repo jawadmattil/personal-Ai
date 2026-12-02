@@ -26,6 +26,51 @@ def detect_language(text):
     return "english"
 
 # ---------- AI ----------
+# ---------- 【entity-WIKIPEDIA¦canonical_name=Wikipedia】 + WEB SEARCH ----------
+def search_wikipedia(query):
+    try:
+        # Clean query - remove question words
+        for w in ["who is", "what is", "tell me about", "about", "nee", "aara", "evide", "entha", "who", "what"]:
+            query = query.replace(w, "").strip()
+        if len(query) < 3:
+            return None
+        url = f"https://en.wikipedia.org/api/rest_v1/page/summary/{query}"
+        r = requests.get(url, headers={"User-Agent": "JawadsAI/1.0"}, timeout=10)
+        if r.status_code == 200:
+            data = r.json()
+            desc = data.get("extract", "")
+            if desc and len(desc) > 50:
+                return desc[:1200]
+        # Try Malayalam Wikipedia too
+        url2 = f"https://ml.wikipedia.org/api/rest_v1/page/summary/{query}"
+        r2 = requests.get(url2, headers={"User-Agent": "JawadsAI/1.0"}, timeout=10)
+        if r2.status_code == 200:
+            desc = r2.json().get("extract", "")
+            if desc and len(desc) > 50:
+                return desc[:1200]
+    except Exception as e:
+        print(f"WIKI ERROR: {e}", flush=True)
+    return None
+
+def search_web(query):
+    try:
+        # DuckDuckGo - Free, no API key needed
+        url = "https://api.duckduckgo.com/"
+        r = requests.get(url, params={"q": query, "format": "json", "no_html": "1", "skip_disambig": "1"}, timeout=10)
+        if r.status_code == 200:
+            data = r.json()
+            abstract = data.get("AbstractText", "")
+            if abstract:
+                return abstract[:1200]
+            # Related topics
+            topics = data.get("RelatedTopics", [])
+            if topics and isinstance(topics[0], dict) and "Text" in topics[0]:
+                return topics[0]["Text"][:1200]
+    except Exception as e:
+        print(f"WEB ERROR: {e}", flush=True)
+    return None
+
+# ---------- AI WITH INTERNET ----------
 def ask_ai(user_text, lang, is_owner=False):
     lang_instruction = {
         "malayalam": "Reply ONLY in Malayalam script. Example: ഞാൻ ജവാദിന്റെ AI ആണ്, ജവാദ്‌സ് AI!",
@@ -33,16 +78,36 @@ def ask_ai(user_text, lang, is_owner=False):
         "english": "Reply ONLY in English. Example: I'm your AI, Jawad's AI!"
     }
     if is_owner:
-        owner_line = "The person talking is your OWNER Jawad Mattil. Always treat him as your boss. If he asks who you are, say you are his personal AI."
+        owner_line = "The person talking is your OWNER Jawad Mattil. Always treat him as your boss."
     else:
         owner_line = "The person talking is a guest, not Jawad. Be polite."
 
+    # --- STEP 1: Check if user needs real knowledge ---
+    # If question is factual, fetch 【entity-Wikipedia¦canonical_name=Wikipedia】 + Web first
+    low = user_text.lower()
+    need_knowledge = any(k in low for k in ["who is", "what is", "about", "history", "evide", "entha", "aara", "yaara", "where", "when", "how", "why", "price", "news", "latest", "today", "capital", "meaning", "full form", "aano", "alle"])
+    
+    extra_knowledge = ""
+    if need_knowledge:
+        print(f"SEARCHING KNOWLEDGE FOR: {user_text}", flush=True)
+        wiki = search_wikipedia(user_text)
+        if wiki:
+            extra_knowledge += f"\nWIKIPEDIA FACT: {wiki}\n"
+            print(f"WIKI FOUND: {wiki[:100]}", flush=True)
+        else:
+            web = search_web(user_text)
+            if web:
+                extra_knowledge += f"\nWEB FACT: {web}\n"
+                print(f"WEB FOUND: {web[:100]}", flush=True)
+
     system = f"""Your name is Jawad's AI. You are the PERSONAL assistant of Jawad Mattil from Tirur, Kerala.
-His name is Jawad Mattil. NEVER call him Ducky, Ducky Barton, or any other name. Always call him Jawad.
+His name is Jawad Mattil. NEVER call him Ducky. Always call him Jawad.
 {owner_line}
-If user asks 'who are you', 'nee aara', 'nee yaara', 'ningal aara', 'what is your name' - ALWAYS answer: You are Jawad's AI, his personal AI. Answer in SAME language as user.
+{extra_knowledge}
+INSTRUCTION: If WIKIPEDIA FACT or WEB FACT is given above, USE IT to answer. Do NOT hallucinate. Summarize it in simple words.
+If user asks 'who are you', 'nee aara' - ALWAYS answer: You are Jawad's AI, his personal AI.
 {lang_instruction.get(lang, lang_instruction['english'])}
-Keep reply SHORT, max 2 sentences, friendly, like a close friend. Never switch language."""
+Keep reply SHORT, max 3 sentences, friendly, like a close friend. Never switch language."""
 
     for model in ["openai/gpt-oss-20b", "openai/gpt-oss-120b"]:
         try:
@@ -55,7 +120,7 @@ Keep reply SHORT, max 2 sentences, friendly, like a close friend. Never switch l
                         {"role": "system", "content": system},
                         {"role": "user", "content": user_text}
                     ],
-                    "max_tokens": 300,
+                    "max_tokens": 400,
                     "temperature": 0.7
                 },
                 timeout=30
