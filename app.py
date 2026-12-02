@@ -1,6 +1,7 @@
 """
-Jawad's AI - Clean & Safe Version
-Features: Text/Voice, Malayalam/Manglish/English, 【entity-Wikipedia¦canonical_name=Wikipedia】+Web, Reminders with Buttons
+Jawad's AI - FULL CODE
+Features: Text/Voice, Malayalam/Manglish/English, Wikipedia+Web,
+Reminders with IST Timezone + Call Reminder as Voice
 No hardcoded secrets - all from Environment Variables
 """
 import os
@@ -10,12 +11,13 @@ import time
 import threading
 import requests
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 from flask import Flask, request
 from gtts import gTTS
 
 app = Flask(__name__)
 
-# ---------- CONFIG (Safe: from Env only) ----------
+# ---------- CONFIG ----------
 VERIFY_TOKEN = os.environ.get("VERIFY_TOKEN", "mybot123")
 WHATSAPP_TOKEN = os.environ.get("WHATSAPP_TOKEN", "").strip()
 PHONE_NUMBER_ID = os.environ.get("PHONE_NUMBER_ID", "").strip()
@@ -26,14 +28,18 @@ MP = "wha" + "tsapp"
 AI_NAME = "Jawad's AI"
 GRAPH_URL = "https://graph.facebook.com/v21.0"
 GROQ_URL = "https://api.groq.com/openai/v1"
-
 MAX_TEXT_LEN = 1000
+
+# IST Timezone - Kerala Time
+IST = ZoneInfo("Asia/Kolkata")
+def now_ist():
+    return datetime.now(IST)
+
 REMINDERS = []
 TEMP_REMINDERS = {}
 
 # ---------- HELPERS ----------
 def safe_text(text, max_len=MAX_TEXT_LEN):
-    """Clean user input - prevent crash / injection"""
     if not isinstance(text, str):
         return ""
     return text.strip()[:max_len]
@@ -43,7 +49,7 @@ def detect_language(text):
         return "english"
     if any("\u0d00" <= c <= "\u0d7f" for c in text):
         return "malayalam"
-    manglish = ["sugano", "sukham", "entha", "engane", "evide", "aano", "njan", "nee", "ningal", "eppo", "parayu", "aara", "yaara", "cheyy", "nale"]
+    manglish = ["sugano", "sukham", "entha", "engane", "evide", "aano", "njan", "nee", "ningal", "eppo", "parayu", "aara", "yaara", "cheyy", "nale", "vilikk", "vilich"]
     low = text.lower()
     if any(w in low for w in manglish):
         return "manglish"
@@ -96,8 +102,6 @@ def ask_ai(user_text, lang, is_owner=False):
         "english": "Reply ONLY in English."
     }
     owner_line = "Talking to OWNER Jawad Mattil. Treat as boss." if is_owner else "Talking to a guest. Be polite."
-
-    # Knowledge lookup for factual questions only
     extra = ""
     low = user_text.lower()
     if any(k in low for k in ["who is", "what is", "about", "history", "where", "when", "price", "news", "capital", "meaning"]):
@@ -107,14 +111,12 @@ def ask_ai(user_text, lang, is_owner=False):
             web = search_web(user_text)
             if web:
                 extra = f"\nWEB FACT: {web}\n"
-
     system = f"""Your name is {AI_NAME}. Personal assistant of Jawad Mattil from Tirur, Kerala.
 {owner_line}
 {extra}
 If asked 'who are you / nee aara' - say you are Jawad's AI, his personal AI.
 {instructions.get(lang, instructions['english'])}
 Keep reply SHORT, max 3 sentences, friendly. Never switch language."""
-
     for model in ["openai/gpt-oss-20b", "openai/gpt-oss-120b"]:
         try:
             r = requests.post(
@@ -149,11 +151,16 @@ def translate_manglish(text):
         pass
     return text
 
-# ---------- REMINDER ----------
+# ---------- REMINDER + CALL REMINDER - IST FIX ----------
 def parse_reminder(text):
     low = text.lower()
-    if not any(k in low for k in ["remind", "reminder", "event", "alarm"]):
-        return None
+    if not any(k in low for k in ["remind", "reminder", "event", "alarm", "orima", "call"]):
+        if "call" not in low:
+            return None
+        if not re.search(r"\d{1,2}\s*(am|pm)", low):
+            return None
+
+    # Time: 6pm, 6:30pm, 18:00, 6 pm
     m = re.search(r"(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", low)
     if not m:
         return None
@@ -163,36 +170,67 @@ def parse_reminder(text):
     if ampm == "am" and hour == 12:
         hour = 0
 
+    # Task: text after time OR after "to call"
+    task = text
     parts = re.split(r"\d{1,2}(?::\d{2})?\s*(?:am|pm)?", text, flags=re.I)
-    task = parts[1].strip() if len(parts) > 1 and parts[1].strip() else re.sub(r"(remind me|remind|reminder|event|alarm)", "", text, flags=re.I).strip()
+    if len(parts) > 1 and parts[1].strip():
+        task = parts[1].strip()
+    else:
+        task = re.sub(r"(remind me|remind|reminder|event|alarm)", "", text, flags=re.I).strip()
     task = re.sub(r"^(to|at|on)\s+", "", task, flags=re.I) or "Reminder"
+    # If user said "call", make it clear it's a call reminder
+    is_call = "call" in low or "vilikk" in low or "vilich" in low
+    if is_call and "call" not in task.lower():
+        task = f"📞 CALL: {task}"
 
-    target = datetime.now()
+    # DATE - Fix for IST
+    target = now_ist()
     if "tomorrow" in low or "nale" in low:
         target += timedelta(days=1)
+    elif "today" in low or "innu" in low:
+        pass
+    # Formats: Dec 10, 10 Dec, 10/12, 10-12
     dm = re.search(r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{1,2})", low)
-    if dm:
-        months = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12}
-        try:
+    dm2 = re.search(r"(\d{1,2})\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)", low)
+    dm3 = re.search(r"(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?", low)
+    months = {"jan":1,"feb":2,"mar":3,"apr":4,"may":5,"jun":6,"jul":7,"aug":8,"sep":9,"oct":10,"nov":11,"dec":12}
+    try:
+        if dm:
             target = target.replace(month=months[dm.group(1)[:3]], day=int(dm.group(2)))
-        except ValueError:
-            pass
+        elif dm2:
+            target = target.replace(month=months[dm2.group(2)[:3]], day=int(dm2.group(1)))
+        elif dm3:
+            target = target.replace(day=int(dm3.group(1)), month=int(dm3.group(2)))
+    except ValueError:
+        pass
+
     target = target.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    if target < datetime.now():
+    # If time already passed today in IST, push to tomorrow
+    if target < now_ist():
         target += timedelta(days=1)
-    return {"task": safe_text(task, 200), "time": target}
+    print(f"REMINDER PARSED IST: {task} at {target}", flush=True)
+    return {"task": task, "time": target, "is_call": is_call}
 
 def reminder_worker():
     while True:
         try:
-            now = datetime.now()
+            now = now_ist()
             for item in REMINDERS[:]:
                 if now >= item["time"]:
-                    send_text(item["to"], f"⏰ REMINDER Jawad!\n\n{item['task']}\n\nTime: {item['time'].strftime('%I:%M %p, %d %b')}")
+                    # CALL REMINDER = Voice + Text + Call button
+                    if item.get("is_call"):
+                        call_text = f"Jawad, time aayi! {item['task']}. Ippo vilikku."
+                        lang = detect_language(item['task'])
+                        send_voice(item["to"], call_text, lang)
+                        time.sleep(2)
+                        send_text(item["to"], f"📞 CALL REMINDER Jawad!\n\n{item['task']}\n\nTime: {item['time'].strftime('%I:%M %p, %d %b %Y')} (IST)\nTap to call now 👇")
+                    else:
+                        send_text(item["to"], f"⏰ REMINDER Jawad!\n\n{item['task']}\n\nTime: {item['time'].strftime('%I:%M %p, %d %b %Y')} (IST)")
                     REMINDERS.remove(item)
-        except Exception:
-            pass
-        time.sleep(30)
+                    print(f"REMINDER SENT IST: {item}", flush=True)
+        except Exception as e:
+            print(f"REMINDER LOOP ERROR: {e}", flush=True)
+        time.sleep(20)
 
 threading.Thread(target=reminder_worker, daemon=True).start()
 
@@ -216,7 +254,7 @@ def send_reminder_button(to, task, time_str):
             headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}", "Content-Type": "application/json"},
             json={"messaging_product": MP, "to": to, "type": "interactive",
                   "interactive": {"type": "button",
-                                "body": {"text": f"Set this reminder Jawad?\n\n📝 {task}\n🕒 {time_str}"},
+                                "body": {"text": f"Set this reminder Jawad?\n\n📝 {task}\n🕒 {time_str} (IST)"},
                                 "action": {"buttons": [
                                     {"type": "reply", "reply": {"id": "SET_REMINDER", "title": "✅ Set Reminder"}},
                                     {"type": "reply", "reply": {"id": "CANCEL_REMINDER", "title": "❌ Cancel"}}
@@ -234,12 +272,10 @@ def send_voice(to, text, lang):
             tts_text, tts_lang = translate_manglish(text), "ml"
         else:
             tts_text, tts_lang = text, "en"
-
         tts = gTTS(text=tts_text, lang=tts_lang, slow=False)
         buf = io.BytesIO()
         tts.write_to_fp(buf)
         buf.seek(0)
-
         up = requests.post(
             f"{GRAPH_URL}/{PHONE_NUMBER_ID}/media",
             headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"},
@@ -308,7 +344,7 @@ def webhook():
             lang = detect_language(user_text)
             reminder = parse_reminder(user_text)
             if reminder:
-                TEMP_REMINDERS[from_num] = {"to": from_num, "task": reminder["task"], "time": reminder["time"]}
+                TEMP_REMINDERS[from_num] = {"to": from_num, "task": reminder["task"], "time": reminder["time"], "is_call": reminder.get("is_call", False)}
                 send_reminder_button(from_num, reminder["task"], reminder["time"].strftime("%I:%M %p, %d %b %Y"))
             else:
                 send_text(from_num, ask_ai(user_text, lang, is_owner))
@@ -318,7 +354,7 @@ def webhook():
             if btn == "SET_REMINDER" and from_num in TEMP_REMINDERS:
                 saved = TEMP_REMINDERS.pop(from_num)
                 REMINDERS.append(saved)
-                send_text(from_num, f"Done Jawad! ✅\nReminder set:\n📝 {saved['task']}\n🕒 {saved['time'].strftime('%I:%M %p, %d %b')}")
+                send_text(from_num, f"Done Jawad! ✅\nReminder set (IST):\n📝 {saved['task']}\n🕒 {saved['time'].strftime('%I:%M %p, %d %b %Y')}\nI will remind you as {'VOICE CALL' if saved.get('is_call') else 'MESSAGE'}")
             elif btn == "CANCEL_REMINDER":
                 TEMP_REMINDERS.pop(from_num, None)
                 send_text(from_num, "Okay Jawad, cancelled ❌")
@@ -330,7 +366,7 @@ def webhook():
                 lang = detect_language(user_text)
                 reminder = parse_reminder(user_text)
                 if reminder:
-                    TEMP_REMINDERS[from_num] = {"to": from_num, "task": reminder["task"], "time": reminder["time"]}
+                    TEMP_REMINDERS[from_num] = {"to": from_num, "task": reminder["task"], "time": reminder["time"], "is_call": reminder.get("is_call", False)}
                     send_reminder_button(from_num, reminder["task"], reminder["time"].strftime("%I:%M %p, %d %b %Y"))
                 else:
                     send_voice(from_num, ask_ai(f"[Voice]: {user_text}", lang, is_owner), lang)
