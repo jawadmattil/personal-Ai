@@ -5,24 +5,29 @@ from dotenv import load_dotenv
 load_dotenv()
 app = Flask(__name__)
 
-OPENAI_KEY = os.getenv("OPENAI_API_KEY", "")
 TOKEN = os.getenv("WHATSAPP_TOKEN", "")
 PHONE_ID = os.getenv("PHONE_NUMBER_ID", "")
 VERIFY_TOKEN = os.getenv("VERIFY_TOKEN", "mysecret123")
 
 def get_ai_reply(text):
-    if not OPENAI_KEY:
-        return "OpenAI key missing in Render"
+    key = os.getenv("GEMINI_API_KEY", "")
+    if not key:
+        return "Gemini key missing in Render"
     try:
-        from openai import OpenAI
-        client = OpenAI(api_key=OPENAI_KEY)
-        r = client.chat.completions.create(
-            model="gpt-4o-mini",
-            messages=[{"role": "user", "content": text}]
-        )
-        return r.choices[0].message.content
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={key}"
+        payload = {
+            "contents": [{"parts": [{"text": f"You are a helpful personal AI assistant on WhatsApp. Reply short and friendly. User: {text}"}]}]
+        }
+        r = requests.post(url, json=payload, timeout=30)
+        data = r.json()
+        print("GEMINI STATUS:", r.status_code, flush=True)
+        print("GEMINI RESPONSE:", str(data)[:500], flush=True)
+        if "candidates" in data:
+            return data["candidates"][0]["content"]["parts"][0]["text"]
+        else:
+            return f"Gemini error: {data}"
     except Exception as e:
-        print("OPENAI ERROR:", e, flush=True)
+        print("GEMINI ERROR:", e, flush=True)
         return f"AI error: {e}"
 
 @app.route("/", methods=["GET"])
