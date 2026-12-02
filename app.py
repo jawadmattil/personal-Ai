@@ -184,10 +184,9 @@ print(f"LOADED REMINDERS: {len(REMINDERS)}", flush=True)
 def parse_reminder(text):
     low = text.lower()
     if not any(k in low for k in ["remind", "reminder", "event", "alarm", "orima", "call"]):
-        if "call" not in low:
-            return None
-        if not re.search(r"\d{1,2}\s*(am|pm)", low):
-            return None
+        return None
+
+    # Time: 5:42pm, 6pm, 18:00
     m = re.search(r"(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", low)
     if not m:
         return None
@@ -196,21 +195,31 @@ def parse_reminder(text):
         hour += 12
     if ampm == "am" and hour == 12:
         hour = 0
+
+    # NEW TASK LOGIC - Remove all junk words, what remains is task
     task = text
-    parts = re.split(r"\d{1,2}(?::\d{2})?\s*(?:am|pm)?", text, flags=re.I)
-    if len(parts) > 1 and parts[1].strip():
-        task = parts[1].strip()
-    else:
-        task = re.sub(r"(remind me|remind|reminder|event|alarm)", "", text, flags=re.I).strip()
-    task = re.sub(r"^(to|at|on)\s+", "", task, flags=re.I) or "Reminder"
+    # Remove: remind me, reminder, event, alarm
+    task = re.sub(r"(remind me|remind|reminder|event|alarm)", "", task, flags=re.I)
+    # Remove: time like 5:42pm, 5:42 pm, 6pm
+    task = re.sub(r"\d{1,2}(?::\d{2})?\s*(?:am|pm)?", "", task, flags=re.I)
+    # Remove: today, tomorrow, nale, innu, on, at, to, on Dec 10, Dec 10
+    task = re.sub(r"\b(today|tomorrow|nale|innu|on|at|to|for)\b", "", task, flags=re.I)
+    task = re.sub(r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}", "", task, flags=re.I)
+    task = re.sub(r"\d{1,2}\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)", "", task, flags=re.I)
+    task = re.sub(r"\d{1,2}[/-]\d{1,2}([/-]\d{2,4})?", "", task)
+    task = re.sub(r"\s+", " ", task).strip(" ,.:")
+    # If task empty or just "today" / "call" -> use default
+    if not task or task.lower() in ["today", "tomorrow", "call", "me"]:
+        task = "Call reminder"
+    if "call" in low and "call" not in task.lower():
+        task = f"CALL: {task}"
+
     is_call = "call" in low or "vilikk" in low or "vilich" in low
-    if is_call and "call" not in task.lower():
-        task = f"📞 CALL: {task}"
+
+    # DATE - IST
     target = now_ist()
     if "tomorrow" in low or "nale" in low:
         target += timedelta(days=1)
-    elif "today" in low or "innu" in low:
-        pass
     dm = re.search(r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{1,2})", low)
     dm2 = re.search(r"(\d{1,2})\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)", low)
     dm3 = re.search(r"(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?", low)
@@ -227,9 +236,8 @@ def parse_reminder(text):
     target = target.replace(hour=hour, minute=minute, second=0, microsecond=0)
     if target < now_ist():
         target += timedelta(days=1)
-    print(f"REMINDER PARSED IST: {task} at {target}", flush=True)
+    print(f"REMINDER PARSED IST: {task} at {target} is_call={is_call}", flush=True)
     return {"task": task, "time": target, "is_call": is_call}
-
 def check_and_send_reminders():
     now = now_ist()
     changed = False
