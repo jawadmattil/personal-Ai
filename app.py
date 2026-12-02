@@ -1,8 +1,8 @@
 """
-Jawad's AI -
-- Malayalam Smooth Voice + Text
-- Reminders: IST, File Save, Time-Over Check, On-Time via /check-reminders
-- Safe: No secrets in code, Input limits, No sensitive logs
+Jawad's AI - Clean, Safe, Language Match
+- English -> English, Malayalam -> Malayalam, Manglish -> Manglish
+- Reminders: IST, File Save, Time-Over, On-Time
+- Safe: Env only, Input limits, No sensitive logs
 """
 import os
 import re
@@ -16,11 +16,11 @@ from zoneinfo import ZoneInfo
 from flask import Flask, request, jsonify
 from gtts import gTTS
 
-# ================= CONFIG (SAFE - Env Only) =================
+# ================= CONFIG =================
 app = Flask(__name__)
 
 VERIFY_TOKEN = os.environ.get("VERIFY_TOKEN", "")
-WHATSAPP_TOKEN = os.environ.get("WHATSAPP_TOKEN", "")
+【entity-WHATSAPP_TOKEN¦canonical_name=WhatsApp】 = os.environ.get("【entity-WHATSAPP_TOKEN¦canonical_name=WhatsApp】", "")
 PHONE_NUMBER_ID = os.environ.get("PHONE_NUMBER_ID", "")
 GROQ_KEY = os.environ.get("GROQ_API_KEY", "")
 OWNER_NUMBER = os.environ.get("OWNER_NUMBER", "")
@@ -32,55 +32,134 @@ AI_NAME = "Jawad's AI"
 MAX_LEN = 1000
 REMINDERS_FILE = "reminders.json"
 IST = ZoneInfo("Asia/Kolkata")
-
 TEMP_REMINDERS: dict = {}
 
 def now_ist() -> datetime:
     return datetime.now(IST)
 
 def log(msg: str):
-    # Safe log - never log tokens / phone numbers
     print(f"[{now_ist().strftime('%H:%M:%S')}] {msg}", flush=True)
 
-if not all([VERIFY_TOKEN, WHATSAPP_TOKEN, PHONE_NUMBER_ID, GROQ_KEY]):
-    log("WARNING: Some Env vars missing. Check Render > Environment")
+if not all([VERIFY_TOKEN, 【entity-WHATSAPP_TOKEN¦canonical_name=WhatsApp】, PHONE_NUMBER_ID, GROQ_KEY]):
+    log("WARNING: Some Env vars missing.")
 
 # ================= HELPERS =================
 def safe_text(text, max_len=MAX_LEN) -> str:
     if not isinstance(text, str):
         return ""
-    # Remove control chars, limit length - prevents crash / spam
     text = re.sub(r"[\x00-\x08\x0b-\x1f]", "", text)
     return text.strip()[:max_len]
 
 def detect_language(text: str) -> str:
+    """English / Malayalam / Manglish - exact match"""
     if not text:
         return "english"
+    # Malayalam script = Malayalam
     if any("\u0d00" <= c <= "\u0d7f" for c in text):
         return "malayalam"
-    manglish = ["sugano", "sukham", "entha", "engane", "evide", "aano", "njan", "nee", "ningal", "eppo", "parayu", "nale", "vilikk"]
-    if any(w in text.lower() for w in manglish):
+    low = text.lower()
+    # Manglish words - strong signal
+    manglish = ["sugano", "sukham", "entha", "engane", "evide", "aano", "njan", "nee", "ningal", "eppo", "parayu", "nale", "innu", "vilikk", "vilich", "cheyy", "vaikku", "vekk", "vend", "aayi", "kazhinju", "samayam", "ormma", "orkk", "alle", "allo", "eda", "edi"]
+    if any(w in low for w in manglish):
         return "manglish"
     return "english"
 
-# ================= MALAYALAM SMOOTH =================
-def to_smooth_malayalam(text: str) -> str:
-    if not text:
-        return "Orma"
-    clean = re.sub(r"[📞⏰✅❌📝🕒⚠️]", "", text).strip()
+# ================= LANGUAGE TEMPLATES =================
+# All bot messages in 3 languages - Bot will use YOUR language
+def msg_time_over(lang: str, given: str, now: str) -> str:
+    if lang == "malayalam":
+        return f"⚠️ സമയം കഴിഞ്ഞു, ജവാദ്!\n\nനീ തന്ന സമയം: {given} (IST)\nഇപ്പോഴത്തെ സമയം: {now} (IST)\n\nആ സമയം കഴിഞ്ഞുപോയി. ദയവായി വരുന്ന സമയം തരൂ."
+    if lang == "manglish":
+        return f"⚠️ Samayam kazhinju, Jawad!\n\nNee thanna samayam: {given} (IST)\nIppozhathe samayam: {now} (IST)\n\nAa samayam kazhinju poyi. Dayavaayi varunna samayam tharoo."
+    return f"⚠️ Time is over, Jawad!\n\nYou gave: {given} (IST)\nNow: {now} (IST)\n\nThat time already passed. Please give a future time."
+
+def msg_reminder_set(lang: str, task: str, time_str: str, is_call: bool) -> str:
+    mode_en = "voice message" if is_call else "message"
+    mode_ml = "ശബ്ദ സന്ദേശമായി" if is_call else "സന്ദേശമായി"
+    mode_mg = "voice message aayi" if is_call else "message aayi"
+    if lang == "malayalam":
+        return f"ശരി, ജവാദ്! ✅\nഓർമ്മപ്പെടുത്തൽ വെച്ചു (IST):\n📝 {task}\n🕒 {time_str}\nഞാൻ {mode_ml} ഓർമ്മിപ്പിക്കാം."
+    if lang == "manglish":
+        return f"Shari, Jawad! ✅\nOrma vachu (IST):\n📝 {task}\n🕒 {time_str}\nNjan {mode_mg} ormippikkam."
+    return f"Done, Jawad! ✅\nReminder set (IST):\n📝 {task}\n🕒 {time_str}\nI will remind you as {mode_en}."
+
+def msg_reminder_fire(lang: str, task: str, time_str: str, is_call: bool) -> str:
+    if lang == "malayalam":
+        if is_call:
+            return f"📞 വിളി ഓർമ്മപ്പെടുത്തൽ, ജവാദ്!\n\n📝 {task} വിളിക്കാൻ സമയമായി.\n\n🕒 {time_str} (IST)\nഇപ്പോൾ വിളിക്കൂ."
+        return f"⏰ ഓർമ്മപ്പെടുത്തൽ, ജവാദ്!\n\n📝 {task} ചെയ്യാൻ സമയമായി.\n\n🕒 {time_str} (IST)"
+    if lang == "manglish":
+        if is_call:
+            return f"📞 Vili orma, Jawad!\n\n📝 {task} vilikkan samayam aayi.\n\n🕒 {time_str} (IST)\nIppo vilikku."
+        return f"⏰ Orma, Jawad!\n\n📝 {task} cheyyan samayam aayi.\n\n🕒 {time_str} (IST)"
+    if is_call:
+        return f"📞 CALL REMINDER, Jawad!\n\n📝 Time to call: {task}\n\n🕒 {time_str} (IST)\nCall now."
+    return f"⏰ REMINDER, Jawad!\n\n📝 Time to: {task}\n\n🕒 {time_str} (IST)"
+
+def msg_button_body(lang: str, task: str, time_str: str) -> str:
+    if lang == "malayalam":
+        return f"ഈ ഓർമ്മപ്പെടുത്തൽ വെക്കട്ടെ, ജവാദ്?\n\n📝 {task}\n🕒 {time_str} (IST)"
+    if lang == "manglish":
+        return f"Ee orma vekkatte, Jawad?\n\n📝 {task}\n🕒 {time_str} (IST)"
+    return f"Set this reminder, Jawad?\n\n📝 {task}\n🕒 {time_str} (IST)"
+
+def msg_button_yes(lang: str) -> str:
+    if lang == "malayalam":
+        return "✅ വെക്കൂ"
+    if lang == "manglish":
+        return "✅ Vekku"
+    return "✅ Set It"
+
+def msg_button_no(lang: str) -> str:
+    if lang == "malayalam":
+        return "❌ വേണ്ട"
+    if lang == "manglish":
+        return "❌ Venda"
+    return "❌ Cancel"
+
+def msg_cancel(lang: str) -> str:
+    if lang == "malayalam":
+        return "ശരി, ജവാദ്, ഒഴിവാക്കി ❌"
+    if lang == "manglish":
+        return "Shari, Jawad, ozhivakki ❌"
+    return "Okay, Jawad, cancelled ❌"
+
+def msg_listening(lang: str) -> str:
+    if lang == "malayalam":
+        return "കേട്ടു... ഒന്ന് കാത്തിരിക്കൂ 🎧"
+    if lang == "manglish":
+        return "Kettu... onnu kaathirikkൂ 🎧"
+    return "Got it... one sec 🎧"
+
+def msg_voice_fail(lang: str) -> str:
+    if lang == "malayalam":
+        return "ശബ്ദം കേട്ടില്ല, ജവാദ്, ഒന്നുകൂടി അയക്കൂ?"
+    if lang == "manglish":
+        return "Voice kettilla, Jawad, onnu koode ayachoo?"
+    return "Couldn't hear your voice, Jawad, send again?"
+
+def msg_only_text_voice(lang: str) -> str:
+    if lang == "malayalam":
+        return "ടെക്സ്റ്റ് അല്ലെങ്കിൽ ശബ്ദം അയക്കൂ, ജവാദ് 🙂"
+    if lang == "manglish":
+        return "Text allel voice ayachu, Jawad 🙂"
+    return "Send text or voice, Jawad 🙂"
+
+def voice_text_for_reminder(lang: str, task: str) -> str:
+    """Voice in YOUR language - smooth"""
+    clean = re.sub(r"[📞⏰✅❌📝🕒⚠️]", "", task).strip()
     clean = re.sub(r"^CALL:\s*", "", clean, flags=re.I)
     if clean.lower() == "call reminder":
-        clean = "Vilikkan ullathu"
-    return clean
-
-def smooth_voice_text(task: str) -> str:
-    t = to_smooth_malayalam(task)
-    if any("\u0d00" <= c <= "\u0d7f" for c in t):
-        return f"Jawad, samayam aayi. {t} cheyyan samayam aayi."
-    mal = translate_manglish(t)
-    if mal == t or not any("\u0d00" <= c <= "\u0d7f" for c in mal):
-        return f"Jawad, samayam aayi. {t} cheyyan samayam aayi."
-    return f"Jawad, samayam aayi. {mal} cheyyan samayam aayi."
+        clean = {"malayalam": "വിളിക്കാനുള്ളത്", "manglish": "vilikkan ullathu", "english": "your call"}[lang]
+    if lang == "malayalam":
+        return f"ജവാദ്, സമയമായി. {clean} ചെയ്യാൻ സമയമായി."
+    if lang == "manglish":
+        # Manglish voice = Malayalam voice but Manglish text -> convert to Malayalam for soft voice
+        mal = translate_manglish(clean)
+        if mal == clean:
+            return f"Jawad, samayam aayi. {clean} cheyyan samayam aayi."
+        return f"Jawad, samayam aayi. {mal} cheyyan samayam aayi."
+    return f"Jawad, time is up. Time to {clean}."
 
 # ================= KNOWLEDGE =================
 def search_wikipedia(query: str):
@@ -117,9 +196,9 @@ def search_web(query: str):
 # ================= AI =================
 def ask_ai(user_text: str, lang: str, is_owner: bool = False) -> str:
     lang_map = {
-        "malayalam": "Reply ONLY in Malayalam script, smooth natural Malayalam.",
-        "manglish": "Reply ONLY in Manglish (Malayalam in English letters).",
-        "english": "Reply ONLY in English.",
+        "malayalam": "Reply ONLY in Malayalam script, smooth natural Malayalam like a Kerala friend.",
+        "manglish": "Reply ONLY in Manglish (Malayalam in English letters). Never use Malayalam script. Never use pure English.",
+        "english": "Reply ONLY in English. Never use Malayalam or Manglish.",
     }
     owner = "Talking to OWNER Jawad Mattil. Treat as boss." if is_owner else "Talking to a guest."
     extra = ""
@@ -131,7 +210,7 @@ def ask_ai(user_text: str, lang: str, is_owner: bool = False) -> str:
             web = search_web(user_text)
             if web:
                 extra = f"\nWEB FACT: {web}\n"
-    system = f"You are {AI_NAME}, assistant of Jawad Mattil from Tirur, Kerala.\n{owner}\n{extra}\n{lang_map.get(lang, lang_map['english'])}\nKeep reply SHORT, max 3 sentences, friendly."
+    system = f"You are {AI_NAME}, assistant of Jawad Mattil from Tirur, Kerala.\n{owner}\n{extra}\n{lang_map.get(lang, lang_map['english'])}\nKeep reply SHORT, max 3 sentences, friendly. Match user's language exactly."
     for model in ["openai/gpt-oss-20b", "openai/gpt-oss-120b"]:
         try:
             r = requests.post(f"{GROQ_URL}/chat/completions",
@@ -142,7 +221,11 @@ def ask_ai(user_text: str, lang: str, is_owner: bool = False) -> str:
                 return r.json()["choices"][0]["message"]["content"]
         except Exception:
             continue
-    return "Sorry, AI busy aanu. Onnu koode try cheyyu."
+    if lang == "malayalam":
+        return "ക്ഷമിക്കണം, AI ഇപ്പോൾ തിരക്കിലാണ്. ഒന്നുകൂടി ശ്രമിക്കൂ."
+    if lang == "manglish":
+        return "Sorry, AI ippo thirakkilanu. Onnu koode try cheyyu."
+    return "Sorry, AI is busy. Try again."
 
 def translate_manglish(text: str) -> str:
     try:
@@ -171,7 +254,7 @@ def load_reminders() -> list:
                     dt = datetime.fromisoformat(r["time"])
                     if dt.tzinfo is None:
                         dt = dt.replace(tzinfo=IST)
-                    out.append({"to": str(r["to"]), "task": str(r["task"])[:200], "time": dt, "is_call": bool(r.get("is_call"))})
+                    out.append({"to": str(r["to"]), "task": str(r["task"])[:200], "time": dt, "is_call": bool(r.get("is_call")), "lang": r.get("lang", "english")})
                 return out
     except Exception as e:
         log(f"Load reminder failed: {e}")
@@ -179,11 +262,11 @@ def load_reminders() -> list:
 
 def save_reminders():
     try:
-        data = [{"to": r["to"], "task": r["task"], "time": r["time"].isoformat(), "is_call": r.get("is_call", False)} for r in REMINDERS]
+        data = [{"to": r["to"], "task": r["task"], "time": r["time"].isoformat(), "is_call": r.get("is_call", False), "lang": r.get("lang", "english")} for r in REMINDERS]
         tmp = REMINDERS_FILE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f)
-        os.replace(tmp, REMINDERS_FILE)  # Atomic - safe, no corrupt file
+        os.replace(tmp, REMINDERS_FILE)
     except Exception as e:
         log(f"Save reminder failed: {e}")
 
@@ -204,8 +287,6 @@ def parse_reminder(text: str):
         hour += 12
     if ampm == "am" and hour == 12:
         hour = 0
-
-    # Task - clean junk words
     task = text
     task = re.sub(r"(remind me|remind|reminder|event|alarm)", "", task, flags=re.I)
     task = re.sub(r"\d{1,2}(?::\d{2})?\s*(?:am|pm)?", "", task, flags=re.I)
@@ -218,12 +299,10 @@ def parse_reminder(text: str):
         task = "Call reminder"
     if "call" in low and "call" not in task.lower():
         task = f"CALL: {task}"
-
     is_call = "call" in low or "vilikk" in low or "vilich" in low
     target = now_ist()
     if "tomorrow" in low or "nale" in low:
         target += timedelta(days=1)
-
     months = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12}
     try:
         dm = re.search(r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{1,2})", low)
@@ -237,7 +316,6 @@ def parse_reminder(text: str):
             target = target.replace(day=int(dm3.group(1)), month=int(dm3.group(2)))
     except ValueError:
         pass
-
     target = target.replace(hour=hour, minute=minute, second=0, microsecond=0)
     if target < now_ist():
         return {"task": task, "time": target, "is_call": is_call, "expired": True}
@@ -250,15 +328,12 @@ def check_and_send_reminders() -> bool:
         if now >= item["time"]:
             log(f"Firing reminder: {item['task']}")
             try:
-                task_ml = to_smooth_malayalam(item["task"])
+                lang = item.get("lang", "english")
                 time_str = item["time"].strftime("%I:%M %p, %d %b %Y")
-                voice = smooth_voice_text(item["task"])
-                send_voice(item["to"], voice, "malayalam")
+                # Voice in YOUR language
+                send_voice(item["to"], voice_text_for_reminder(lang, item["task"]), lang)
                 time.sleep(1)
-                if item.get("is_call"):
-                    send_text(item["to"], f"📞 വിളി ഓർമ്മപ്പെടുത്തൽ, ജവാദ്!\n\n📝 {task_ml} വിളിക്കാൻ സമയമായി.\n\n🕒 {time_str} (IST)\nഇപ്പോൾ വിളിക്കൂ.")
-                else:
-                    send_text(item["to"], f"⏰ ഓർമ്മപ്പെടുത്തൽ, ജവാദ്!\n\n📝 {task_ml} ചെയ്യാൻ സമയമായി.\n\n🕒 {time_str} (IST)")
+                send_text(item["to"], msg_reminder_fire(lang, item["task"], time_str, item.get("is_call", False)))
             except Exception as e:
                 log(f"Reminder send failed: {e}")
             REMINDERS.remove(item)
@@ -289,17 +364,16 @@ def send_text(to: str, text: str):
     except Exception as e:
         log(f"Send text failed: {e}")
 
-def send_reminder_button(to: str, task: str, time_str: str):
-    task_ml = to_smooth_malayalam(task)
+def send_reminder_button(to: str, task: str, time_str: str, lang: str):
     try:
         requests.post(f"{GRAPH_URL}/{PHONE_NUMBER_ID}/messages",
                       headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}", "Content-Type": "application/json"},
                       json={"messaging_product": MP, "to": to, "type": "interactive",
                             "interactive": {"type": "button",
-                                          "body": {"text": f"ഈ ഓർമ്മപ്പെടുത്തൽ വെക്കട്ടെ, ജവാദ്?\n\n📝 {task_ml}\n🕒 {time_str} (IST)"},
+                                          "body": {"text": msg_button_body(lang, task, time_str)},
                                           "action": {"buttons": [
-                                              {"type": "reply", "reply": {"id": "SET_REMINDER", "title": "✅ വെക്കൂ"}},
-                                              {"type": "reply", "reply": {"id": "CANCEL_REMINDER", "title": "❌ വേണ്ട"}}
+                                              {"type": "reply", "reply": {"id": "SET_REMINDER", "title": msg_button_yes(lang)}},
+                                              {"type": "reply", "reply": {"id": "CANCEL_REMINDER", "title": msg_button_no(lang)}}
                                           ]}}}, timeout=20)
     except Exception as e:
         log(f"Button failed: {e}")
@@ -311,7 +385,12 @@ def send_voice(to: str, text: str, lang: str):
         if lang == "malayalam":
             tts_text, tts_lang = text, "ml"
         elif lang == "manglish":
-            tts_text, tts_lang = translate_manglish(text), "ml"
+            # Manglish voice: Speak in Malayalam for smooth soft voice, but keep Manglish text fallback
+            # If text already Malayalam script, use it. Else translate.
+            if any("\u0d00" <= c <= "\u0d7f" for c in text):
+                tts_text, tts_lang = text, "ml"
+            else:
+                tts_text, tts_lang = translate_manglish(text), "ml"
         else:
             tts_text, tts_lang = text, "en"
         tts_text = tts_text.replace(".", ", ").replace("!", ", ")
@@ -366,7 +445,7 @@ def list_reminders():
         return "No reminders pending.", 200
     out = "Pending Reminders (IST):<br><br>"
     for r in REMINDERS:
-        out += f"📝 {r['task']} - 🕒 {r['time'].strftime('%I:%M %p, %d %b %Y')}<br>"
+        out += f"📝 {r['task']} - 🕒 {r['time'].strftime('%I:%M %p, %d %b %Y')} - Lang: {r.get('lang')}<br>"
     return out, 200
 
 @app.route("/webhook", methods=["GET", "POST"])
@@ -392,13 +471,13 @@ def webhook():
             user_text = safe_text(msg.get("text", {}).get("body", ""))
             if not user_text:
                 return "OK", 200
-            lang = detect_language(user_text)
+            lang = detect_language(user_text)  # <-- YOUR language now
             reminder = parse_reminder(user_text)
             if reminder and reminder.get("expired"):
-                send_text(from_num, f"⚠️ സമയം കഴിഞ്ഞു, ജവാദ്!\n\nനീ തന്ന സമയം: {reminder['time'].strftime('%I:%M %p, %d %b %Y')} (IST)\nഇപ്പോഴത്തെ സമയം: {now_ist().strftime('%I:%M %p, %d %b %Y')} (IST)\n\nആ സമയം കഴിഞ്ഞുപോയി. ദയവായി വരുന്ന സമയം തരൂ.")
+                send_text(from_num, msg_time_over(lang, reminder['time'].strftime('%I:%M %p, %d %b %Y'), now_ist().strftime('%I:%M %p, %d %b %Y')))
             elif reminder:
-                TEMP_REMINDERS[from_num] = {"to": from_num, "task": reminder["task"], "time": reminder["time"], "is_call": reminder.get("is_call", False)}
-                send_reminder_button(from_num, reminder["task"], reminder["time"].strftime("%I:%M %p, %d %b %Y"))
+                TEMP_REMINDERS[from_num] = {"to": from_num, "task": reminder["task"], "time": reminder["time"], "is_call": reminder.get("is_call", False), "lang": lang}
+                send_reminder_button(from_num, reminder["task"], reminder["time"].strftime("%I:%M %p, %d %b %Y"), lang)
             else:
                 send_text(from_num, ask_ai(user_text, lang, is_owner))
 
@@ -408,29 +487,32 @@ def webhook():
                 saved = TEMP_REMINDERS.pop(from_num)
                 REMINDERS.append(saved)
                 save_reminders()
-                task_ml = to_smooth_malayalam(saved["task"])
-                send_text(from_num, f"ശരി, ജവാദ്! ✅\nഓർമ്മപ്പെടുത്തൽ വെച്ചു (IST):\n📝 {task_ml}\n🕒 {saved['time'].strftime('%I:%M %p, %d %b %Y')}\nഞാൻ {'ശബ്ദ സന്ദേശമായി' if saved.get('is_call') else 'സന്ദേശമായി'} ഓർമ്മിപ്പിക്കാം.")
+                lang = saved.get("lang", "english")
+                send_text(from_num, msg_reminder_set(lang, saved["task"], saved["time"].strftime("%I:%M %p, %d %b %Y"), saved.get("is_call", False)))
             elif btn == "CANCEL_REMINDER":
+                # Use saved lang if exists, else english
+                lang = TEMP_REMINDERS.get(from_num, {}).get("lang", "english")
                 TEMP_REMINDERS.pop(from_num, None)
-                send_text(from_num, "ശരി, ജവാദ്, ഒഴിവാക്കി ❌")
+                send_text(from_num, msg_cancel(lang))
 
         elif msg_type == "audio":
-            send_text(from_num, "കേട്ടു... ഒന്ന് കാത്തിരിക്കൂ 🎧")
+            # Listening message in last known lang - default english, will update after transcribe
             user_text = transcribe_audio(msg.get("audio", {}).get("id", ""))
             if user_text:
                 lang = detect_language(user_text)
+                send_text(from_num, msg_listening(lang))
                 reminder = parse_reminder(user_text)
                 if reminder and reminder.get("expired"):
-                    send_text(from_num, f"⚠️ സമയം കഴിഞ്ഞു, ജവാദ്!\n\nനീ തന്ന സമയം: {reminder['time'].strftime('%I:%M %p, %d %b %Y')} (IST)\nഇപ്പോഴത്തെ സമയം: {now_ist().strftime('%I:%M %p, %d %b %Y')} (IST)\n\nആ സമയം കഴിഞ്ഞുപോയി. വരുന്ന സമയം തരൂ.")
+                    send_text(from_num, msg_time_over(lang, reminder['time'].strftime('%I:%M %p, %d %b %Y'), now_ist().strftime('%I:%M %p, %d %b %Y')))
                 elif reminder:
-                    TEMP_REMINDERS[from_num] = {"to": from_num, "task": reminder["task"], "time": reminder["time"], "is_call": reminder.get("is_call", False)}
-                    send_reminder_button(from_num, reminder["task"], reminder["time"].strftime("%I:%M %p, %d %b %Y"))
+                    TEMP_REMINDERS[from_num] = {"to": from_num, "task": reminder["task"], "time": reminder["time"], "is_call": reminder.get("is_call", False), "lang": lang}
+                    send_reminder_button(from_num, reminder["task"], reminder["time"].strftime("%I:%M %p, %d %b %Y"), lang)
                 else:
                     send_voice(from_num, ask_ai(f"[Voice]: {user_text}", lang, is_owner), lang)
             else:
-                send_text(from_num, "ശബ്ദം കേട്ടില്ല, ജവാദ്, ഒന്നുകൂടി അയക്കൂ?")
+                send_text(from_num, msg_voice_fail("english"))
         else:
-            send_text(from_num, "ടെക്സ്റ്റ് അല്ലെങ്കിൽ ശബ്ദം അയക്കൂ, ജവാദ് 🙂")
+            send_text(from_num, msg_only_text_voice("english"))
     except Exception as e:
         log(f"Webhook error: {e}")
     return "OK", 200
