@@ -18,7 +18,7 @@ def ask_llama(user_text):
             "X-Title": "Personal AI"
         }
         data = {
-            "model": "deepseek/deepseek-chat-v3-0324:free",
+            "model": "meta-llama/llama-3.1-8b-instruct:free",
             "messages": [
                 {"role": "system", "content": "You are a helpful personal AI assistant on WhatsApp. Reply short, friendly, in same language as user."},
                 {"role": "user", "content": user_text}
@@ -68,7 +68,7 @@ def webhook():
 
 @app.route("/", methods=["GET"])
 def home():
-    return "Personal AI - DeepSeek via OpenRouter is Live!"
+    return "Personal AI - Llama via OpenRouter is Live!"
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
