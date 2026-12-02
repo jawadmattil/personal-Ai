@@ -114,14 +114,10 @@ def send_whatsapp(to, text):
     headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}", "Content-Type": "application/json"}
     data = {"messaging_product": "【entity-whatsapp¦canonical_name=WhatsApp】", "to": to, "type": "text", "text": {"body": text}}
     r = requests.post(url, headers=headers, json=data, timeout=30)
-    print(f"【entity-WHATSAPP¦canonical_name=WhatsApp】 SEND: {r.status_code}", flush=True)
+    print(f"【entity-WHATSAPP¦canonical_name=WhatsApp】 SEND: {r.status_code} {r.text[:500]}", flush=True)
 
 def send_voice_whatsapp(to, text, lang):
     try:
-        # Decide voice language
-        # Malayalam -> ml voice with Malayalam script
-        # Manglish -> Convert to Malayalam script, then ml voice (same spoken language)
-        # English -> en voice
         if lang == "malayalam":
             tts_text = text
             tts_lang = "ml"
@@ -134,18 +130,16 @@ def send_voice_whatsapp(to, text, lang):
             tts_lang = "en"
 
         print(f"TTS LANG: {tts_lang} TEXT: {tts_text}", flush=True)
-
         tts = gTTS(text=tts_text, lang=tts_lang, slow=False)
         mp3_buffer = io.BytesIO()
         tts.write_to_fp(mp3_buffer)
         mp3_buffer.seek(0)
 
-        # Upload to 【entity-WhatsApp¦canonical_name=WhatsApp】
         upload_url = f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/media"
         headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}"}
         files = {"file": ("reply.mp3", mp3_buffer, "audio/mpeg"), "messaging_product": (None, "【entity-whatsapp¦canonical_name=WhatsApp】"), "type": (None, "audio/mpeg")}
         up = requests.post(upload_url, headers=headers, files=files, timeout=60)
-        print(f"UPLOAD STATUS: {up.status_code}", flush=True)
+        print(f"UPLOAD STATUS: {up.status_code} {up.text[:500]}", flush=True)
         media_id = up.json().get("id")
         if not media_id:
             send_whatsapp(to, text)
@@ -155,7 +149,7 @@ def send_voice_whatsapp(to, text, lang):
         headers2 = {"Authorization": f"Bearer {WHATSAPP_TOKEN}", "Content-Type": "application/json"}
         data = {"messaging_product": "【entity-whatsapp¦canonical_name=WhatsApp】", "to": to, "type": "audio", "audio": {"id": media_id}}
         r = requests.post(send_url, headers=headers2, json=data, timeout=30)
-        print(f"VOICE SEND STATUS: {r.status_code}", flush=True)
+        print(f"VOICE SEND STATUS: {r.status_code} {r.text[:500]}", flush=True)
     except Exception as e:
         print(f"VOICE SEND ERROR: {e}", flush=True)
         send_whatsapp(to, text)
