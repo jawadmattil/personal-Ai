@@ -12,6 +12,68 @@ GROQ_KEY = os.environ.get("GROQ_API_KEY", "").strip()
 MP = "wha" + "tsapp"
 OWNER_NUMBER = "919645258281"
 AI_NAME = "Jawad's AI"
+import re, threading, time
+from datetime import datetime, timedelta
+
+REMINDERS = []  # List of reminders in memory
+
+def parse_reminder(text):
+    # Examples: remind me at 6pm to call amma / tomorrow 10am dentist / event Dec 10 5pm birthday
+    low = text.lower()
+    if "remind" not in low and "reminder" not in low and "event" not in low and "alarm" not in low:
+        return None
+    # Find time like 6pm, 6:30pm, 10am, 18:00
+    time_match = re.search(r'(\d{1,2})(?::(\d{2}))?\s*(am|pm)?', low)
+    if not time_match:
+        return None
+    hour = int(time_match.group(1))
+    minute = int(time_match.group(2) or 0)
+    ampm = time_match.group(3)
+    if ampm == "pm" and hour < 12:
+        hour += 12
+    if ampm == "am" and hour == 12:
+        hour = 0
+    # Find what to remind - after "to" or after time
+    task = text
+    for word in ["remind me", "remind", "reminder", "event", "alarm"]:
+        if word in low:
+            # take text after time
+            parts = re.split(r'\d{1,2}(?::\d{2})?\s*(?:am|pm)?', text, flags=re.I)
+            if len(parts) > 1 and parts[1].strip():
+                task = parts[1].strip()
+                task = re.sub(r'^(to|at|on)\s+', '', task, flags=re.I)
+            break
+    # Date - tomorrow?
+    target_date = datetime.now()
+    if "tomorrow" in low or "nale" in low:
+        target_date = target_date + timedelta(days=1)
+    # Dec 10 type
+    date_match = re.search(r'(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{1,2})', low)
+    if date_match:
+        months = {"jan":1,"feb":2,"mar":3,"apr":4,"may":5,"jun":6,"jul":7,"aug":8,"sep":9,"oct":10,"nov":11,"dec":12}
+        m = months[date_match.group(1)[:3]]
+        d = int(date_match.group(2))
+        target_date = target_date.replace(month=m, day=d)
+    target = target_date.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if target < datetime.now():
+        target = target + timedelta(days=1)  # If time passed today, set tomorrow
+    return {"task": task, "time": target}
+
+def check_reminders_loop():
+    while True:
+        try:
+            now = datetime.now()
+            for r in REMINDERS[:]:
+                if now >= r["time"]:
+                    send_whatsapp(r["to"], f"⏰ REMINDER Jawad!\n\n{r['task']}\n\nTime: {r['time'].strftime('%I:%M %p, %d %b')}")
+                    REMINDERS.remove(r)
+                    print(f"REMINDER SENT: {r}", flush=True)
+        except Exception as e:
+            print(f"REMINDER LOOP ERROR: {e}", flush=True)
+        time.sleep(30)  # Check every 30 sec
+
+# Start background checker
+threading.Thread(target=check_reminders_loop, daemon=True).start()
 
 # ---------- LANGUAGE DETECT ----------
 def detect_language(text):
@@ -225,7 +287,25 @@ def send_voice_whatsapp(to, text, lang):
     except Exception as e:
         print(f"VOICE ERROR: {e}", flush=True)
         send_whatsapp(to, text)
-
+        
+def send_reminder_button(to, task, time_str):
+    url = f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages"
+    headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}", "Content-Type": "application/json"}
+    data = {
+        "messaging_product": MP,
+        "to": to,
+        "type": "interactive",
+        "interactive": {
+            "type": "button",
+            "body": {"text": f"Set this reminder Jawad?\n\n📝 {task}\n🕒 {time_str}"},
+            "action": {"buttons": [
+                {"type": "reply", "reply": {"id": "SET_REMINDER", "title": "✅ Set Reminder"}},
+                {"type": "reply", "reply": {"id": "CANCEL_REMINDER", "title": "❌ Cancel"}}
+            ]}
+        }
+    }
+    r = requests.post(url, headers=headers, json=data, timeout=30)
+    print(f"BUTTON SEND: {r.status_code} {r.text[:500]}", flush=True)
 # ---------- WEBHOOK ----------
 @app.route("/", methods=["GET"])
 def home():
@@ -247,30 +327,28 @@ def webhook():
             msg_type = msg.get("type")
             is_owner = (from_num == OWNER_NUMBER)
 
-            if msg_type == "text":
+                       if msg_type == "text":
                 user_text = msg["text"]["body"]
                 lang = detect_language(user_text)
                 print(f"TEXT LANG: {lang} OWNER: {is_owner} TEXT: {user_text}", flush=True)
-                reply = ask_ai(user_text, lang, is_owner)
-                send_whatsapp(from_num, reply)
-
-            elif msg_type == "audio":
-                send_whatsapp(from_num, "Kettu... onnu wait cheyyu 🎧")
-                user_text = transcribe_audio(msg["audio"]["id"])
-                print(f"TRANSCRIBED: {user_text}", flush=True)
-                if user_text:
-                    lang = detect_language(user_text)
-                    print(f"VOICE LANG: {lang} OWNER: {is_owner}", flush=True)
-                    reply = ask_ai(f"[Voice message]: {user_text}", lang, is_owner)
-                    send_voice_whatsapp(from_num, reply, lang)
+                # Check if it's a reminder
+                reminder = parse_reminder(user_text)
+                if reminder:
+                    # Save temporarily, ask with button
+                    REMINDERS_TEMP = getattr(app, "temp_reminder", None)
+                    app.temp_reminder = {"to": from_num, "task": reminder["task"], "time": reminder["time"]}
+                    send_reminder_button(from_num, reminder["task"], reminder["time"].strftime("%I:%M %p, %d %b %Y"))
                 else:
-                    send_whatsapp(from_num, "Voice kettilla Jawad, onnu koode ayachoo?")
+                    reply = ask_ai(user_text, lang, is_owner)
+                    send_whatsapp(from_num, reply)
 
-            else:
-                send_whatsapp(from_num, "Text allel voice ayachu Jawad, njan reply tharam 🙂")
-    except Exception as e:
-        print(f"WEBHOOK ERROR: {e}", flush=True)
-    return "OK", 200
+            elif msg_type == "interactive":
+                button_id = msg["interactive"]["button_reply"]["id"]
+                if button_id == "SET_REMINDER" and hasattr(app, "temp_reminder"):
+                    REMINDERS.append(app.temp_reminder)
+                    send_whatsapp(from_num, f"Done Jawad! ✅\nReminder set:\n📝 {app.temp_reminder['task']}\n🕒 {app.temp_reminder['time'].strftime('%I:%M %p, %d %b')}\nI will message you at that time.")
+                elif button_id == "CANCEL_REMINDER":
+                    send_whatsapp(from_num, "Okay Jawad, cancelled ❌")
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 10000))
