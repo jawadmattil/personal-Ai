@@ -1,9 +1,10 @@
 """
 Jawad's AI - 
+- Reminder fires via /check-reminders hit by Cron-Job / UptimeRobot every 1 min
+- Does NOT need user to message AI
 - English -> English, Malayalam -> Malayalam, Manglish -> Manglish
-- Web + 【entity-Wikipedia¦canonical_name=WIKIPEDIA】 + Today News + Weather (Real-Time)
-- Malayalam Voice Fixed: clean + chunk
-- Reminder Fixed: No "er", No "Send text or voice" spam, Timely
+- Web + 【entity-Wikipedia¦canonical_name=Wikipedia】 + Today News + Weather
+- No "er" bug, No "Send text or voice" spam
 """
 import os
 import re
@@ -103,7 +104,7 @@ def voice_text_for_reminder(lang, task):
         return f"Jawad, samayam aayi. {clean} cheyyan samayam aayi."
     return f"Jawad, time is up. Time to {clean}."
 
-# ================= REAL-TIME: WEB + 【entity-WIKIPEDIA¦canonical_name=WIKIPEDIA】 + NEWS =================
+# ================= REAL-TIME =================
 def search_wikipedia(query):
     try:
         clean = re.sub(r"[^a-zA-Z0-9 ]", "", query.lower())
@@ -175,7 +176,7 @@ def get_today_happening(lang, user_text):
             if lang in ["malayalam", "manglish"]:
                 return f"Innathe kalavastha - Tirur, Kerala:\n{w}\n(Real-time)"
             return f"Today's Weather - Tirur, Kerala:\n{w}\n(Real-time)"
-    if any(k in low for k in ["news", "today", "innu", "ippol", "happening", "nadakk", "samacharam", "latest", "headlines", "kerala news", "india news", "world news", "sports"]):
+    if any(k in low for k in ["news", "today", "innu", "ippol", "happening", "nadakk", "samacharam", "latest", "headlines"]):
         topic = "Kerala"
         if "india" in low:
             topic = "India"
@@ -303,7 +304,7 @@ def make_tts_audio(text, lang_code):
         return None
     return buf
 
-# ================= REMINDER - FIXED =================
+# ================= REMINDER =================
 def load_reminders():
     try:
         if os.path.exists(REMINDERS_FILE):
@@ -349,8 +350,6 @@ def parse_reminder(text):
         hour += 12
     if ampm == "am" and hour == 12:
         hour = 0
-
-    # FIX 1: "er" bug - Longest first + word boundary, so "reminder" does NOT become "er"
     task = text
     task = re.sub(r"\b(remind me|reminder|remind|event|alarm|orima)\b", "", task, flags=re.I)
     task = re.sub(r"\b\d{1,2}(?::\d{2})?\s*(?:am|pm)?\b", "", task, flags=re.I)
@@ -363,7 +362,6 @@ def parse_reminder(text):
         task = "Call reminder"
     if "call" in low and "call" not in task.lower():
         task = f"CALL: {task}"
-
     is_call = "call" in low or "vilikk" in low or "vilich" in low
     target = now_ist()
     if "tomorrow" in low or "nale" in low:
@@ -489,14 +487,9 @@ def transcribe_audio(media_id):
         pass
     return None
 
-# ================= ROUTES =================
-@app.before_request
-def check_on_every_request():
-    if request.path in ["/", "/check-reminders", "/webhook"]:
-        try:
-            check_and_send_reminders()
-        except Exception:
-            pass
+# ================= ROUTES - TIMELY FIX =================
+# FIX: Do NOT check reminders on /webhook only - That made it "only if you message"
+# Now /check-reminders is the ONLY trigger, hit by Cron every 1 min
 
 @app.route("/", methods=["GET"])
 def home():
@@ -504,6 +497,8 @@ def home():
 
 @app.route("/check-reminders", methods=["GET"])
 def check_route():
+    # THIS IS THE TIMELY TRIGGER - Cron-Job / UptimeRobot hits this every 1 min
+    # Even if you never message AI, this will fire reminder
     fired = check_and_send_reminders()
     return f"Checked at {now_ist().strftime('%I:%M:%S %d %b')} - Fired: {fired} - Pending: {len(REMINDERS)}", 200
 
@@ -536,13 +531,11 @@ def webhook():
     data = request.get_json(silent=True) or {}
     try:
         entry = data.get("entry", [{}])[0].get("changes", [{}])[0].get("value", {})
-        # FIX 2: Ignore status updates (delivered/read) - No reply
         if "messages" not in entry:
             return "OK", 200
         msg = entry["messages"][0]
         from_num = str(msg.get("from", ""))
         msg_type = msg.get("type", "")
-        # FIX 2: Ignore reaction / sticker immediately - This was "Send text or voice" bug
         if msg_type in ["reaction", "sticker"]:
             return "OK", 200
         if not from_num.isdigit() or len(from_num) < 10:
@@ -592,9 +585,7 @@ def webhook():
                     send_voice(from_num, ask_ai(f"[Voice]: {user_text}", lang, is_owner), lang)
             else:
                 send_text(from_num, msg_voice_fail("english"))
-
         else:
-            # FIX 2: Image / Video / Document / Location / Contact / Unknown = Silent, NO "Send text or voice" spam
             pass
     except Exception as e:
         log(f"Webhook: {e}")
